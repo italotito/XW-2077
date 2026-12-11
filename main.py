@@ -28,6 +28,7 @@ from utils.constants import (
 from utils.database import Database
 
 # ── Logging ──────────────────────────────────────────
+os.makedirs("data", exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s │ %(levelname)-8s │ %(name)s │ %(message)s",
@@ -110,6 +111,9 @@ class XW2077Bot(commands.Bot):
         """Conecta ao servidor Lavalink via Wavelink."""
         try:
             import wavelink
+
+            if wavelink.Pool.nodes:
+                return
 
             node = wavelink.Node(
                 uri=Config.LAVALINK_URI,
@@ -205,6 +209,17 @@ async def on_app_command_error(
         embed = error_embed(
             "Permissão Negada",
             f"Você precisa das permissões: `{perms}`",
+        )
+    elif isinstance(error, discord.app_commands.BotMissingPermissions):
+        perms = ", ".join(error.missing_permissions)
+        embed = error_embed(
+            "Sem Permissão",
+            f"Eu preciso das permissões: `{perms}`",
+        )
+    elif isinstance(error, discord.app_commands.NoPrivateMessage):
+        embed = error_embed(
+            "Apenas em Servidores",
+            "Este comando só pode ser usado dentro de um servidor.",
         )
     elif isinstance(error, discord.app_commands.CommandOnCooldown):
         embed = error_embed(

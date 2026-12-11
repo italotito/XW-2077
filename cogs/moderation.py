@@ -8,7 +8,7 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from config import Config
@@ -63,6 +63,8 @@ class BanConfirmView(discord.ui.View):
         for item in self.children:
             item.disabled = True
 
+        await interaction.response.defer()
+
         try:
             # DM antes de banir
             try:
@@ -78,7 +80,7 @@ class BanConfirmView(discord.ui.View):
 
             await self.target.ban(reason=f'{self.reason} | Por: {self.moderator}')
 
-            await interaction.response.edit_message(
+            await interaction.edit_original_response(
                 embed=success_embed(
                     '🔨 Usuário Banido',
                     f'**Alvo:** {self.target.mention} (`{self.target.id}`)\n'
@@ -88,9 +90,9 @@ class BanConfirmView(discord.ui.View):
                 view=self
             )
         except discord.Forbidden:
-            await interaction.response.edit_message(
+            await interaction.edit_original_response(
                 embed=error_embed(
-                    '❌ Sem Permissão',
+                    'Sem Permissão',
                     'Não tenho permissão para banir este usuário. '
                     'Verifique a hierarquia de cargos.'
                 ),
@@ -264,7 +266,7 @@ class Moderation(commands.Cog):
         if target.id == interaction.guild.owner_id:
             return 'Não posso moderar o dono do servidor, choom.'
 
-        if target.top_role >= interaction.user.top_role:
+        if interaction.user.id != interaction.guild.owner_id and target.top_role >= interaction.user.top_role:
             return (
                 'Você não pode moderar alguém com cargo igual ou superior ao seu.'
             )
@@ -282,6 +284,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='kick', description='Expulsa um usuário do servidor')
     @app_commands.describe(user='Usuário a ser expulso', motivo='Motivo da expulsão')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(kick_members=True)
     async def kick(
         self,
@@ -325,6 +328,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='ban', description='Bane um usuário do servidor')
     @app_commands.describe(user='Usuário a ser banido', motivo='Motivo do banimento')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(ban_members=True)
     async def ban(
         self,
@@ -362,6 +366,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='unban', description='Remove o banimento de um usuário por ID')
     @app_commands.describe(user_id='ID do usuário a ser desbanido')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(ban_members=True)
     async def unban(
         self,
@@ -406,6 +411,7 @@ class Moderation(commands.Cog):
         duração='Duração em minutos (padrão: 5)',
         motivo='Motivo do silenciamento'
     )
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def mute(
         self,
@@ -463,6 +469,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='unmute', description='Remove o silenciamento de um usuário')
     @app_commands.describe(user='Usuário a ser desmutado')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def unmute(
         self,
@@ -493,6 +500,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='warn', description='Adiciona um aviso a um usuário')
     @app_commands.describe(user='Usuário a receber o aviso', motivo='Motivo do aviso')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def warn(
         self,
@@ -546,6 +554,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='warnings', description='Lista os avisos de um usuário')
     @app_commands.describe(user='Usuário para verificar avisos')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def warnings(
         self,
@@ -582,7 +591,12 @@ class Moderation(commands.Cog):
             for idx, w in enumerate(chunk, start=i + 1):
                 moderator = interaction.guild.get_member(w.get('moderator_id', 0))
                 mod_name = moderator.display_name if moderator else 'Desconhecido'
-                timestamp = w.get('timestamp', 'N/A')
+                raw_ts = w.get('timestamp', '')
+                try:
+                    dt = datetime.fromisoformat(raw_ts)
+                    timestamp = discord.utils.format_dt(dt, style='f')
+                except (ValueError, TypeError):
+                    timestamp = raw_ts or 'N/A'
 
                 embed.add_field(
                     name=f'#{idx} — ID: {w.get("id", "N/A")}',
@@ -609,6 +623,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='clearwarns', description='Limpa todos os avisos de um usuário')
     @app_commands.describe(user='Usuário para limpar os avisos')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def clearwarns(
         self,
@@ -643,6 +658,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='purge', description='Deleta mensagens do canal')
     @app_commands.describe(quantidade='Quantidade de mensagens a deletar (máx. 100)')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_messages=True)
     async def purge(
         self,
@@ -677,6 +693,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name='slowmode', description='Define o modo lento do canal')
     @app_commands.describe(segundos='Intervalo em segundos (0 para desativar)')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_channels=True)
     async def slowmode(
         self,
@@ -714,6 +731,7 @@ class Moderation(commands.Cog):
     # ════════════════════════════════════
 
     @app_commands.command(name='lock', description='Trava o canal atual')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_channels=True)
     async def lock(self, interaction: discord.Interaction) -> None:
         overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
@@ -738,6 +756,7 @@ class Moderation(commands.Cog):
     # ════════════════════════════════════
 
     @app_commands.command(name='unlock', description='Destrava o canal atual')
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_channels=True)
     async def unlock(self, interaction: discord.Interaction) -> None:
         overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
@@ -796,10 +815,13 @@ class Moderation(commands.Cog):
                 f'Ocorreu um erro: ```{error}```'
             )
 
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
 
 # ════════════════════════════════════════

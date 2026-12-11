@@ -82,7 +82,9 @@ class MemeView(discord.ui.View):
         interaction: discord.Interaction,
         button: discord.ui.Button
     ) -> None:
-        async with aiohttp.ClientSession() as session:
+        await interaction.response.defer()
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 async with session.get('https://meme-api.com/gimme') as r:
                     if r.status == 200:
@@ -94,15 +96,15 @@ class MemeView(discord.ui.View):
                         )
                         embed.set_image(url=data['url'])
 
-                        await interaction.response.edit_message(embed=embed, view=self)
+                        await interaction.edit_original_response(embed=embed, view=self)
                     else:
-                        await interaction.response.send_message(
-                            embed=error_embed('❌ Erro', 'Falha ao buscar meme. Tente novamente.'),
+                        await interaction.followup.send(
+                            embed=error_embed('Erro', 'Falha ao buscar meme. Tente novamente.'),
                             ephemeral=True
                         )
             except Exception:
-                await interaction.response.send_message(
-                    embed=error_embed('❌ Erro', 'A API de memes está offline.'),
+                await interaction.followup.send(
+                    embed=error_embed('Erro', 'A API de memes está offline.'),
                     ephemeral=True
                 )
 
@@ -299,6 +301,7 @@ class TicTacToeView(discord.ui.View):
             [None, None, None],
         ]
         self.winning_line: list[tuple[int, int]] = []
+        self.message: Optional[discord.Message] = None
 
         # Cria grid 3x3
         for y in range(3):
@@ -320,6 +323,17 @@ class TicTacToeView(discord.ui.View):
     async def on_timeout(self) -> None:
         for item in self.children:
             item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(
+                    embed=warning_embed(
+                        '⏰ Tempo Esgotado',
+                        'O Jogo da Velha foi encerrado por inatividade.'
+                    ),
+                    view=self
+                )
+            except discord.HTTPException:
+                pass
 
     def check_winner(self) -> Optional[str]:
         """Verifica se há um vencedor ou empate. Retorna 'X', 'O', 'empate' ou None."""
@@ -469,7 +483,7 @@ class PollView(discord.ui.View):
         self.question = question
         self.options = options
         self.author = author
-        self.votes: dict[str, set[int]] = {opt: set() for opt in options}
+        self.votes: dict[int, set[int]] = {i: set() for i in range(len(options))}
         self.message: Optional[discord.Message] = None
 
         poll_emojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣']
@@ -481,18 +495,18 @@ class PollView(discord.ui.View):
                 custom_id=f'poll_{i}',
                 emoji=poll_emojis[i]
             )
-            button.callback = self._make_callback(option)
+            button.callback = self._make_callback(i)
             self.add_item(button)
 
-    def _make_callback(self, option: str):
+    def _make_callback(self, option_index: int):
         async def callback(interaction: discord.Interaction) -> None:
             user_id = interaction.user.id
 
             # Remove voto anterior (se houver) e adiciona novo
-            for opt, voters in self.votes.items():
+            for voters in self.votes.values():
                 voters.discard(user_id)
 
-            self.votes[option].add(user_id)
+            self.votes[option_index].add(user_id)
 
             embed = self._build_embed()
             await interaction.response.edit_message(embed=embed, view=self)
@@ -512,8 +526,8 @@ class PollView(discord.ui.View):
 
         poll_emojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣']
 
-        for i, (option, voters) in enumerate(self.votes.items()):
-            count = len(voters)
+        for i, option in enumerate(self.options):
+            count = len(self.votes[i])
             percentage = (count / total_votes * 100) if total_votes > 0 else 0
 
             # Barra visual
@@ -562,7 +576,8 @@ class Fun(commands.Cog):
     async def meme(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
 
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 async with session.get('https://meme-api.com/gimme') as r:
                     if r.status == 200:
@@ -594,7 +609,8 @@ class Fun(commands.Cog):
     async def joke(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
 
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 async with session.get('https://official-joke-api.appspot.com/random_joke') as r:
                     if r.status == 200:
@@ -762,8 +778,8 @@ class Fun(commands.Cog):
             color=Config.Colors.FUN
         )
 
-        # Easter eggs
-        if num_sides == 20:
+        # Easter eggs (apenas para rolagem única de d20)
+        if num_dice == 1 and num_sides == 20:
             if total == 20:
                 embed.add_field(
                     name='🎯 CRITICAL HIT!',
@@ -822,6 +838,7 @@ class Fun(commands.Cog):
 
     @app_commands.command(name='tictactoe', description='Jogue Jogo da Velha com alguém')
     @app_commands.describe(oponente='Seu oponente')
+    @app_commands.guild_only()
     async def tictactoe(
         self,
         interaction: discord.Interaction,
@@ -857,6 +874,7 @@ class Fun(commands.Cog):
         )
 
         await interaction.response.send_message(embed=embed, view=view)
+        view.message = await interaction.original_response()
 
     # ════════════════════════════════════
     #  /trivia
@@ -866,7 +884,8 @@ class Fun(commands.Cog):
     async def trivia(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
 
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 async with session.get(
                     'https://opentdb.com/api.php?amount=1&type=multiple'
@@ -981,10 +1000,13 @@ class Fun(commands.Cog):
                 f'Ocorreu um erro: ```{error}```'
             )
 
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
 
 # ════════════════════════════════════════

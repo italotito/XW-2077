@@ -54,10 +54,35 @@ MAX_WARNINGS: int = 10
 LEADERBOARD_PAGE_SIZE: int = 10
 
 # ── Fórmula de nível ────────────────────────────────
-# XP necessário para o próximo nível: 5 * (level ^ 2) + 50 * level + 100
+# XP necessário para subir do nível `level` para `level + 1`:
+# 5 * (level ^ 2) + 50 * level + 100
 def xp_for_level(level: int) -> int:
-    """Calcula o XP necessário para atingir o próximo nível."""
+    """Calcula o XP necessário no nível atual para atingir o próximo nível.
+
+    Exemplos:
+    - Nível 0 → 1: 100 XP
+    - Nível 1 → 2: 155 XP
+    - Nível 2 → 3: 220 XP
+    """
+    level = max(0, level)
     return 5 * (level ** 2) + 50 * level + 100
+
+
+def total_xp_for_level(level: int) -> int:
+    """Retorna o XP acumulado total necessário para alcançar ``level``."""
+    return sum(xp_for_level(lvl) for lvl in range(max(0, level)))
+
+
+def level_and_xp_from_total(total_xp: int) -> tuple[int, int]:
+    """Converte XP acumulado total em ``(level, xp_no_nivel_atual)``."""
+    remaining = max(0, total_xp)
+    level = 0
+    while True:
+        needed = xp_for_level(level)
+        if remaining < needed:
+            return level, remaining
+        remaining -= needed
+        level += 1
 
 
 # ── Status do bot (rotação) ─────────────────────────

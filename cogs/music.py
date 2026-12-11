@@ -186,9 +186,14 @@ class QueueView(discord.ui.View):
 
         # Tocando agora
         if self.current_track:
+            title_display = (
+                f"[{self.current_track.title}]({self.current_track.uri})"
+                if self.current_track.uri
+                else f"**{self.current_track.title}**"
+            )
             desc_lines.append(
                 f"**🎵 Tocando agora:**\n"
-                f"[{self.current_track.title}]({self.current_track.uri}) — "
+                f"{title_display} — "
                 f"`{format_duration(self.current_track.length)}`\n"
             )
 
@@ -202,8 +207,13 @@ class QueueView(discord.ui.View):
             desc_lines.append("**📋 Próximas músicas:**\n")
             for i, track in enumerate(page_tracks, start=start + 1):
                 duration = format_duration(track.length)
+                track_display = (
+                    f"[{track.title}]({track.uri})"
+                    if track.uri
+                    else f"**{track.title}**"
+                )
                 desc_lines.append(
-                    f"`{i}.` [{track.title}]({track.uri}) — `{duration}`"
+                    f"`{i}.` {track_display} — `{duration}`"
                 )
 
             # Duração total
@@ -278,7 +288,7 @@ class MusicPlayerView(discord.ui.View):
     async def _check_voice(
         self, interaction: discord.Interaction
     ) -> Optional[wavelink.Player]:
-        """Verifica se o player está ativo e retorna, ou envia erro."""
+        """Verifica se o player está ativo e se o usuário está no mesmo canal."""
         player = self._get_player(interaction)
         if not player:
             await interaction.response.send_message(
@@ -286,6 +296,21 @@ class MusicPlayerView(discord.ui.View):
                 ephemeral=True,
             )
             return None
+
+        member = interaction.guild.get_member(interaction.user.id) if interaction.guild else None
+        if not member or not member.voice or not member.voice.channel or (
+            player.channel and member.voice.channel.id != player.channel.id
+        ):
+            channel_mention = player.channel.mention if player.channel else "o canal de voz"
+            await interaction.response.send_message(
+                embed=error_embed(
+                    "Erro",
+                    f"Você precisa estar em {channel_mention} para usar os controles do player.",
+                ),
+                ephemeral=True,
+            )
+            return None
+
         return player
 
     # ── Row 1 ─────────────────────────────────────────
@@ -300,9 +325,10 @@ class MusicPlayerView(discord.ui.View):
         if not player:
             return
 
-        if player.queue.history and len(player.queue.history) > 0:
+        # No Wavelink 3.x, history[-1] é a música atual; history[-2] é a anterior
+        if player.queue.history and len(player.queue.history) >= 2:
             try:
-                prev_track = player.queue.history[-1]
+                prev_track = player.queue.history[-2]
                 await player.play(prev_track)
                 await interaction.response.send_message(
                     embed=music_embed(
@@ -317,7 +343,7 @@ class MusicPlayerView(discord.ui.View):
                     ephemeral=True,
                 )
         else:
-            # Sem histórico, faz seek pro início
+            # Sem música anterior no histórico, faz seek pro início
             await player.seek(0)
             await interaction.response.send_message(
                 embed=music_embed("Recomeçando", "Voltando ao início da música."),
@@ -497,19 +523,8 @@ class Music(commands.Cog):
         self.bot.add_view(self.player_view)
 
     async def cog_load(self) -> None:
-        """Conecta aos nodes do Lavalink ao carregar o cog."""
-        nodes = [
-            wavelink.Node(
-                uri=Config.LAVALINK_URI,
-                password=Config.LAVALINK_PASSWORD,
-            )
-        ]
-        await wavelink.Pool.connect(
-            nodes=nodes,
-            client=self.bot,
-            cache_capacity=100,
-        )
-        logger.info("[Music] Conectando aos nodes do Lavalink...")
+        """Registra inicialização do cog (conexão Wavelink é gerenciada pelo main.py)."""
+        logger.info("[Music] Cog de música carregado.")
 
     async def cog_unload(self) -> None:
         """Desconecta todos os players ao descarregar o cog."""
@@ -523,7 +538,16 @@ class Music(commands.Cog):
     # ── Helpers ──────────────────────────────────────
 
     @staticmethod
+    async def _send_ephemeral(interaction: discord.Interaction, embed: discord.Embed) -> None:
+        """Envia resposta efêmera tanto antes quanto depois de defer()."""
+        if interaction.response.is_done():
+            await interaction.followup.send(embed=embed, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @classmethod
     async def _ensure_voice(
+        cls,
         interaction: discord.Interaction,
     ) -> Optional[wavelink.Player]:
         """Garante que o usuário está em um canal de voz e conecta o bot se necessário.
@@ -534,20 +558,20 @@ class Music(commands.Cog):
             O player conectado, ou None se não foi possível conectar.
         """
         if not interaction.guild:
-            await interaction.response.send_message(
-                embed=error_embed("Erro", "Este comando só funciona em servidores."),
-                ephemeral=True,
+            await cls._send_ephemeral(
+                interaction,
+                error_embed("Erro", "Este comando só funciona em servidores."),
             )
             return None
 
         member = interaction.guild.get_member(interaction.user.id)
         if not member or not member.voice or not member.voice.channel:
-            await interaction.response.send_message(
-                embed=error_embed(
+            await cls._send_ephemeral(
+                interaction,
+                error_embed(
                     "Erro",
                     "Você precisa estar em um canal de voz para usar este comando.",
                 ),
-                ephemeral=True,
             )
             return None
 
@@ -560,25 +584,27 @@ class Music(commands.Cog):
                     self_deaf=True,
                 )
                 player.inactive_timeout = 180  # 3 minutos
+                # AutoPlayMode.partial avança automaticamente a fila e respeita loops
+                player.autoplay = wavelink.AutoPlayMode.partial
             except Exception as e:
                 logger.error(f"[Music] Erro ao conectar: {e}")
-                await interaction.response.send_message(
-                    embed=error_embed(
+                await cls._send_ephemeral(
+                    interaction,
+                    error_embed(
                         "Erro de Conexão",
-                        "Não consegui me conectar ao canal de voz. Verifique minhas permissões.",
+                        "Não consegui me conectar ao canal de voz. Verifique minhas permissões e o servidor Lavalink.",
                     ),
-                    ephemeral=True,
                 )
                 return None
         else:
             # Verifica se o usuário está no mesmo canal
-            if member.voice.channel.id != player.channel.id:
-                await interaction.response.send_message(
-                    embed=error_embed(
+            if player.channel and member.voice.channel.id != player.channel.id:
+                await cls._send_ephemeral(
+                    interaction,
+                    error_embed(
                         "Erro",
                         f"Você precisa estar no canal {player.channel.mention} para usar comandos de música.",
                     ),
-                    ephemeral=True,
                 )
                 return None
 
@@ -734,17 +760,18 @@ class Music(commands.Cog):
 
     @app_commands.command(name="play", description="🎵 Toca uma música ou adiciona à fila")
     @app_commands.describe(query="Nome da música ou URL (YouTube, Spotify, SoundCloud)")
+    @app_commands.guild_only()
     @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id, i.user.id))
     async def play_cmd(self, interaction: discord.Interaction, query: str) -> None:
         """Busca e toca uma música, ou adiciona à fila se já estiver tocando."""
+        await interaction.response.defer()
+
         player = await self._ensure_voice(interaction)
         if not player:
             return
 
         # Salva o canal de texto para enviar embeds de now playing
         player.text_channel = interaction.channel  # type: ignore[attr-defined]
-
-        await interaction.response.defer()
 
         try:
             tracks: wavelink.Search = await wavelink.Playable.search(query)
@@ -756,7 +783,7 @@ class Music(commands.Cog):
         except Exception as e:
             logger.error(f"[Music] Erro na busca: {e}")
             await interaction.followup.send(
-                embed=error_embed("Erro", "Ocorreu um erro ao buscar a música.")
+                embed=error_embed("Erro", "Ocorreu um erro ao buscar a música. Verifique se o Lavalink está conectado.")
             )
             return
 
@@ -783,8 +810,9 @@ class Music(commands.Cog):
                 f"📋 **{playlist_name}**\n"
                 f"Adicionadas **{added}** músicas à fila.",
             )
-            if tracks.tracks and hasattr(tracks.tracks[0], "artwork"):
-                embed.set_thumbnail(url=tracks.tracks[0].artwork)
+            first_artwork = getattr(tracks.tracks[0], "artwork", None) if tracks.tracks else None
+            if first_artwork:
+                embed.set_thumbnail(url=first_artwork)
 
             if not player.playing:
                 next_track = player.queue.get()
@@ -801,9 +829,10 @@ class Music(commands.Cog):
             await player.queue.put_wait(track)
             position = len(player.queue)
 
+            track_link = f"**[{track.title}]({track.uri})**" if track.uri else f"**{track.title}**"
             embed = music_embed(
                 "Adicionada à Fila",
-                f"**[{track.title}]({track.uri})**\n"
+                f"{track_link}\n"
                 f"por **{track.author}**\n\n"
                 f"⏱️ Duração: `{format_duration(track.length)}`\n"
                 f"📋 Posição na fila: `#{position}`",
@@ -816,15 +845,20 @@ class Music(commands.Cog):
         else:
             await player.play(track)
 
-            embed = self._build_now_playing_embed(
-                track, player, requester=interaction.user
+            # on_wavelink_track_start envia o painel completo com controles;
+            # respondemos o /play com confirmação curta para evitar duplicação.
+            track_link = f"**[{track.title}]({track.uri})**" if track.uri else f"**{track.title}**"
+            await interaction.followup.send(
+                embed=music_embed(
+                    "Iniciando Reprodução",
+                    f"▶️ Tocando agora: {track_link} por **{track.author}**",
+                    thumbnail_url=getattr(track, "artwork", None),
+                ),
+                ephemeral=True,
             )
-            msg = await interaction.followup.send(
-                embed=embed, view=self.player_view, wait=True
-            )
-            player._now_playing_msg = msg  # type: ignore[attr-defined]
 
     @app_commands.command(name="pause", description="⏸️ Pausa ou retoma a música atual")
+    @app_commands.guild_only()
     async def pause_cmd(self, interaction: discord.Interaction) -> None:
         """Toggle de pause/resume."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -845,6 +879,7 @@ class Music(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="resume", description="▶️ Retoma a música pausada")
+    @app_commands.guild_only()
     async def resume_cmd(self, interaction: discord.Interaction) -> None:
         """Resume a música caso esteja pausada."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -869,6 +904,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="skip", description="⏭️ Pula para a próxima música")
+    @app_commands.guild_only()
     async def skip_cmd(self, interaction: discord.Interaction) -> None:
         """Pula a música atual."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -897,6 +933,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="stop", description="⏹️ Para a música e desconecta o bot")
+    @app_commands.guild_only()
     async def stop_cmd(self, interaction: discord.Interaction) -> None:
         """Para o player, limpa a fila e desconecta."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -918,6 +955,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="queue", description="📋 Mostra a fila de músicas")
+    @app_commands.guild_only()
     async def queue_cmd(self, interaction: discord.Interaction) -> None:
         """Exibe a fila de músicas com paginação."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -938,6 +976,7 @@ class Music(commands.Cog):
 
     @app_commands.command(name="volume", description="🔊 Ajusta o volume do player")
     @app_commands.describe(level="Volume de 0 a 100")
+    @app_commands.guild_only()
     async def volume_cmd(
         self, interaction: discord.Interaction, level: app_commands.Range[int, 0, 100]
     ) -> None:
@@ -957,6 +996,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="nowplaying", description="🎵 Mostra a música atual com detalhes")
+    @app_commands.guild_only()
     async def nowplaying_cmd(self, interaction: discord.Interaction) -> None:
         """Mostra informações detalhadas da música atual com barra de progresso."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -986,6 +1026,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="shuffle", description="🔀 Embaralha a fila de músicas")
+    @app_commands.guild_only()
     async def shuffle_cmd(self, interaction: discord.Interaction) -> None:
         """Embaralha aleatoriamente a ordem da fila."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -1016,6 +1057,7 @@ class Music(commands.Cog):
         )
 
     @app_commands.command(name="loop", description="🔁 Altera o modo de repetição")
+    @app_commands.guild_only()
     async def loop_cmd(self, interaction: discord.Interaction) -> None:
         """Abre um menu para escolher o modo de loop."""
         if not interaction.guild or not interaction.guild.voice_client:
@@ -1039,6 +1081,7 @@ class Music(commands.Cog):
 
     @app_commands.command(name="remove", description="🗑️ Remove uma música da fila pela posição")
     @app_commands.describe(position="Posição da música na fila (começando em 1)")
+    @app_commands.guild_only()
     async def remove_cmd(
         self, interaction: discord.Interaction, position: int
     ) -> None:
@@ -1090,6 +1133,7 @@ class Music(commands.Cog):
 
     @app_commands.command(name="seek", description="⏩ Avança ou retrocede na música atual")
     @app_commands.describe(seconds="Posição em segundos para avançar")
+    @app_commands.guild_only()
     async def seek_cmd(
         self, interaction: discord.Interaction, seconds: int
     ) -> None:

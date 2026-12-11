@@ -173,13 +173,17 @@ class HelpView(discord.ui.View):
                 'color': Config.Colors.PRIMARY,
                 'commands': [
                     ('`/play <url/busca>`', 'Toca uma música ou adiciona à fila'),
-                    ('`/pause`', 'Pausa a reprodução'),
-                    ('`/resume`', 'Retoma a reprodução'),
+                    ('`/pause`', 'Pausa ou retoma a reprodução'),
+                    ('`/resume`', 'Retoma a reprodução pausada'),
                     ('`/skip`', 'Pula para a próxima música'),
                     ('`/stop`', 'Para e desconecta o bot'),
                     ('`/queue`', 'Mostra a fila de músicas'),
                     ('`/volume <0-100>`', 'Ajusta o volume'),
                     ('`/nowplaying`', 'Mostra a música atual'),
+                    ('`/shuffle`', 'Embaralha a fila de músicas'),
+                    ('`/loop`', 'Altera o modo de repetição'),
+                    ('`/remove <posição>`', 'Remove uma música da fila'),
+                    ('`/seek <segundos>`', 'Avança ou retrocede na música'),
                 ]
             },
             'welcome': {
@@ -187,7 +191,7 @@ class HelpView(discord.ui.View):
                 'color': Config.Colors.SUCCESS,
                 'commands': [
                     ('`/welcome setup <canal>`', 'Configura canal de boas-vindas'),
-                    ('`/welcome message <texto>`', 'Define mensagem personalizada'),
+                    ('`/welcome message <tipo> <mensagem>`', 'Define mensagem personalizada'),
                     ('`/welcome toggle`', 'Ativa/desativa o sistema'),
                     ('`/welcome test`', 'Testa a mensagem de boas-vindas'),
                 ]
@@ -267,6 +271,8 @@ class EmbedCreatorModal(discord.ui.Modal, title='🛠️ Criar Embed'):
         try:
             color_str = self.cor.value.strip().lstrip('#')
             color = int(color_str, 16) if color_str else Config.Colors.PRIMARY
+            if not (0 <= color <= 0xFFFFFF):
+                color = Config.Colors.PRIMARY
         except ValueError:
             color = Config.Colors.PRIMARY
 
@@ -276,9 +282,19 @@ class EmbedCreatorModal(discord.ui.Modal, title='🛠️ Criar Embed'):
             color=color
         )
 
-        # Imagem opcional
-        if self.imagem_url.value:
-            embed.set_image(url=self.imagem_url.value)
+        # Imagem opcional (valida protocolo HTTP/HTTPS)
+        img_url = self.imagem_url.value.strip()
+        if img_url:
+            if not img_url.startswith(('http://', 'https://')):
+                await interaction.response.send_message(
+                    embed=error_embed(
+                        'URL Inválida',
+                        'A URL da imagem precisa começar com `http://` ou `https://`.'
+                    ),
+                    ephemeral=True
+                )
+                return
+            embed.set_image(url=img_url)
 
         embed.set_footer(
             text=f'Embed criado por {interaction.user.display_name} • {Config.EMBED_FOOTER}'
@@ -291,13 +307,17 @@ class EmbedCreatorModal(discord.ui.Modal, title='🛠️ Criar Embed'):
         interaction: discord.Interaction,
         error: Exception
     ) -> None:
-        await interaction.response.send_message(
-            embed=error_embed(
-                '❌ Erro ao Criar Embed',
-                f'Ocorreu um erro: ```{error}```\nVerifique os campos e tente novamente.'
-            ),
-            ephemeral=True
+        embed = error_embed(
+            'Erro ao Criar Embed',
+            f'Ocorreu um erro: ```{error}```\nVerifique os campos e tente novamente.'
         )
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
 
 # ════════════════════════════════════════
@@ -339,6 +359,7 @@ class Utility(commands.Cog):
 
     @app_commands.command(name='userinfo', description='Mostra informações detalhadas de um usuário')
     @app_commands.describe(user='Usuário para ver informações (padrão: você)')
+    @app_commands.guild_only()
     async def userinfo(
         self,
         interaction: discord.Interaction,
@@ -451,6 +472,7 @@ class Utility(commands.Cog):
     # ════════════════════════════════════
 
     @app_commands.command(name='serverinfo', description='Mostra informações do servidor')
+    @app_commands.guild_only()
     async def serverinfo(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
 
@@ -662,7 +684,8 @@ class Utility(commands.Cog):
 
         invite_url = discord.utils.oauth_url(
             self.bot.user.id,
-            permissions=permissions
+            permissions=permissions,
+            scopes=('bot', 'applications.commands')
         )
 
         embed = create_embed(
@@ -759,10 +782,13 @@ class Utility(commands.Cog):
                 f'Ocorreu um erro: ```{error}```'
             )
 
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
 
 # ════════════════════════════════════════

@@ -1,0 +1,49 @@
+name: Deploy to Google Cloud VM
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy XW-2077 Bot (GCP)
+    runs-on: ubuntu-latest
+    concurrency: gcp-deploy-group
+
+    steps:
+      - name: Check required SSH secrets
+        id: check_secrets
+        env:
+          GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
+          GCP_VM_USER: ${{ secrets.GCP_VM_USER }}
+          GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
+        run: |
+          if [ -z "$GCP_VM_HOST" ] || [ -z "$GCP_VM_USER" ] || [ -z "$GCP_SSH_KEY" ]; then
+            echo "⚠️ Secrets GCP_VM_HOST, GCP_VM_USER ou GCP_SSH_KEY não configurados. Pulando deploy automático."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy via SSH to GCP Compute Engine
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.GCP_VM_HOST }}
+          username: ${{ secrets.GCP_VM_USER }}
+          key: ${{ secrets.GCP_SSH_KEY }}
+          port: ${{ secrets.GCP_SSH_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd ~/XW-2077-BOT
+            git fetch origin main
+            git reset --hard origin/main
+            if [ "${{ vars.USE_LOCAL_LAVALINK }}" = "true" ]; then
+              docker compose --profile lavalink up -d --build --remove-orphans
+            else
+              docker compose up -d --build --remove-orphans
+            fi
+            docker image prune -f
+            docker compose ps

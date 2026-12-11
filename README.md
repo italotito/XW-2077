@@ -79,4 +79,143 @@ O bot é dividido nas seguintes categorias (Cogs):
 
 ## ⚙️ Como Instalar e Rodar
 
-Uso o Bot convidando para o seu servidor pelo link do Discord(https://discord.com/oauth2/authorize?client_id=1154902622189400074) 🤖
+### Pré-requisitos
+- Python 3.10 ou superior.
+- Git.
+- Servidor **Lavalink** (veja abaixo).
+
+### 1. Clonar o Repositório e Instalar Dependências
+```bash
+git clone https://github.com/italotito/XW-2077-BOT.git
+cd XW-2077-BOT
+pip install -r requirements.txt
+```
+
+### 2. Configurar o `.env`
+Renomeie o arquivo `.env.example` para `.env` e preencha com seus dados:
+```env
+# Token do seu bot do Discord
+DISCORD_BOT_TOKEN=seu_token_aqui
+
+# Configurações do servidor Lavalink
+LAVALINK_URI=http://localhost:2333
+LAVALINK_PASSWORD=youshallnotpass
+```
+
+### 3. Configurar o Lavalink (Obrigatório para Música)
+O sistema de música exige um servidor Lavalink rodando em paralelo.
+- Baixe a versão mais recente do [Lavalink (Lavalink.jar)](https://github.com/lavalink-devs/Lavalink/releases).
+- Coloque o arquivo `application.yml` configurado na mesma pasta do `.jar`.
+- Execute o Lavalink (requer Java 17+): `java -jar Lavalink.jar`.
+- *(Dica: Se não quiser rodar localmente, existem servidores Lavalink públicos/gratuitos pela internet).*
+
+### 4. Executar o Bot
+```bash
+python main.py
+```
+*Na primeira execução, o banco de dados `xw2077.db` será criado automaticamente na pasta `data/`.*
+
+---
+
+## ☁️ Hospedagem no Google Cloud (Compute Engine — Always Free)
+
+O **XW-2077** está pronto para rodar 24/7 em uma VM **Google Cloud Compute Engine `e2-micro`** (elegível ao **Always Free Tier** — custo zero dentro dos limites do GCP) usando **Docker Compose** com volume persistente para o SQLite.
+
+### ⚠️ Regras para manter Custo Zero (Always Free)
+- **Região obrigatória:** `us-central1` (Iowa), `us-east1` (South Carolina) ou `us-west1` (Oregon).
+- **Tipo de máquina:** `e2-micro` (2 vCPUs compartilhadas, 1 GB RAM).
+- **Disco:** `pd-standard` (Standard Persistent Disk) de até **30 GB**.
+- Configure um **Budget Alert** no Google Cloud Billing (ex: R$ 5,00) por segurança.
+
+### 1. Criar a VM no Google Cloud
+Pelo terminal local (com o `gcloud CLI` instalado) ou pelo console web:
+```bash
+gcloud compute instances create xw2077-bot \
+  --zone=us-central1-a \
+  --machine-type=e2-micro \
+  --boot-disk-size=20GB \
+  --boot-disk-type=pd-standard \
+  --image-family=ubuntu-2404-lts-amd64 \
+  --image-project=ubuntu-os-cloud
+```
+
+### 2. Provisionar a VM (Docker + Swap de 2 GB)
+Conecte via SSH na VM, clone o repositório e rode o script de setup automático:
+```bash
+gcloud compute ssh xw2077-bot --zone=us-central1-a
+
+# Dentro da VM:
+git clone https://github.com/italotito/XW-2077-BOT.git
+cd XW-2077-BOT
+chmod +x deploy/gcp-setup.sh
+./deploy/gcp-setup.sh
+```
+*(Saia e entre novamente no SSH após o script para aplicar a permissão do grupo `docker`.)*
+
+### 3. Configurar o `.env` e Subir o Bot
+Edite o arquivo `.env` na VM com o token do Discord e as credenciais do Lavalink:
+```bash
+nano ~/XW-2077-BOT/.env
+```
+
+Escolha como deseja subir o bot:
+- **Opção A — Lavalink externo (recomendado para `e2-micro` Always Free):**
+  ```bash
+  docker compose up -d --build
+  ```
+- **Opção B — Bot + Lavalink v4 próprio na mesma VM** *(defina `LAVALINK_URI=http://lavalink:2333` no `.env`)*:
+  ```bash
+  docker compose --profile lavalink up -d --build
+  ```
+
+### 4. Comandos Úteis na VM
+```bash
+docker compose logs -f bot      # Ver logs em tempo real
+docker compose restart bot      # Reiniciar o bot
+docker compose ps               # Ver status e healthcheck
+```
+
+### 5. Deploy Automático via GitHub Actions (Opcional)
+O workflow `.github/workflows/gcp-deploy.yml` atualiza o bot automaticamente a cada `git push` na branch `main`. Basta adicionar os **Secrets** em *Settings → Secrets and variables → Actions*:
+- `GCP_VM_HOST`: IP externo da sua VM no Google Cloud.
+- `GCP_VM_USER`: Usuário SSH da VM.
+- `GCP_SSH_KEY`: Chave privada SSH autorizada na VM.
+- *(Opcional)* Variable `USE_LOCAL_LAVALINK = true` caso use o Lavalink próprio da Opção B.
+
+---
+
+## 📂 Estrutura do Projeto
+
+```text
+XW-2077-BOT/
+├── main.py                  # Ponto de entrada do bot
+├── config.py                # Configurações centrais e cores
+├── Dockerfile               # Imagem Docker otimizada com healthcheck
+├── docker-compose.yml       # Orquestração do bot (+ profile opcional lavalink)
+├── requirements.txt         # Dependências Python
+├── .env.example             # Template de variáveis de ambiente
+├── deploy/                  # Scripts e configs de deploy (Google Cloud)
+│   ├── gcp-setup.sh         # Provisionamento automático da VM (Docker + Swap)
+│   └── lavalink-application.yml
+├── data/                    # Banco de dados SQLite e logs (volume persistente)
+├── assets/                  # Imagens e ícones cyberpunk
+├── utils/                   # Utilitários globais
+│   ├── embeds.py            # Construtores de embeds cyberpunk
+│   ├── database.py          # Gerenciador do SQLite (aiosqlite)
+│   └── constants.py         # Constantes, fórmula de XP e ASCII art
+└── cogs/                    # Módulos (Funcionalidades)
+    ├── music.py             # Wavelink 3.x, Player Interativo
+    ├── moderation.py        # Kick, Ban, Mute, Warns
+    ├── fun.py               # Jogos, Memes, Trivia, Enquetes
+    ├── utility.py           # Help, Userinfo, Ping, Embed
+    ├── leveling.py          # XP, Ranks, Leaderboard
+    ├── tickets.py           # Sistema de Suporte
+    └── welcome.py           # Mensagens de Boas-vindas
+```
+
+---
+
+<div align="center">
+  <i>"Wake the f*** up, Samurai. We have a server to burn."</i><br><br>
+  Criado para o ano de 2077.
+</div>

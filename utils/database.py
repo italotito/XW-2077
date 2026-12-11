@@ -16,7 +16,7 @@ from typing import Any, Optional
 import aiosqlite
 
 from config import Config
-from utils.constants import xp_for_level
+from utils.constants import level_and_xp_from_total, xp_for_level
 
 
 class Database:
@@ -213,7 +213,7 @@ class Database:
 
     async def add_xp(
         self, guild_id: int, user_id: int, amount: int
-    ) -> tuple[int, bool]:
+    ) -> tuple[int, int, bool]:
         """Adiciona XP a um usuário e verifica level up.
 
         Parameters
@@ -227,8 +227,8 @@ class Database:
 
         Returns
         -------
-        tuple[int, bool]
-            ``(novo_nível, subiu_de_nível)``
+        tuple[int, int, bool]
+            ``(xp_no_nivel_atual, novo_nível, subiu_de_nível)``
         """
         assert self._db is not None
 
@@ -282,13 +282,27 @@ class Database:
             )
 
         await self._db.commit()
-        return current_level, leveled_up
+        return current_xp, current_level, leveled_up
 
     async def set_xp(
-        self, guild_id: int, user_id: int, xp: int, level: int
-    ) -> None:
-        """Define manualmente o XP e nível de um usuário."""
+        self,
+        guild_id: int,
+        user_id: int,
+        xp: int,
+        level: Optional[int] = None,
+    ) -> tuple[int, int]:
+        """Define manualmente o XP (e opcionalmente o nível) de um usuário.
+
+        Se ``level`` for omitido, ``xp`` é tratado como XP acumulado total e
+        convertido automaticamente em ``(level, xp_no_nivel_atual)``.
+        """
         assert self._db is not None
+
+        if level is None:
+            computed_level, computed_xp = level_and_xp_from_total(xp)
+        else:
+            computed_level = max(0, level)
+            computed_xp = max(0, xp)
 
         await self._db.execute(
             """
@@ -297,9 +311,10 @@ class Database:
             ON CONFLICT(guild_id, user_id)
             DO UPDATE SET xp = ?, level = ?
             """,
-            (guild_id, user_id, xp, level, xp, level),
+            (guild_id, user_id, computed_xp, computed_level, computed_xp, computed_level),
         )
         await self._db.commit()
+        return computed_xp, computed_level
 
     async def reset_xp(self, guild_id: int, user_id: int) -> None:
         """Reseta o XP e nível de um usuário para 0."""

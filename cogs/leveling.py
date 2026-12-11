@@ -17,33 +17,14 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import Config
+from utils.constants import total_xp_for_level, xp_for_level
 from utils.embeds import create_embed, success_embed, error_embed, info_embed
 
 logger = logging.getLogger(__name__)
 
 # ──────────────────────────────────────────────
-#  Level formula helpers
+#  Progress bar helper
 # ──────────────────────────────────────────────
-
-def xp_for_level(level: int) -> int:
-    """XP total necessário para alcançar um nível.
-
-    Formula: xp_needed = (level * 10) ** 2
-    - Level 1  →    100 XP
-    - Level 2  →    400 XP
-    - Level 5  →  2,500 XP
-    - Level 10 → 10,000 XP
-    """
-    return (level * 10) ** 2
-
-
-def level_from_xp(xp: int) -> int:
-    """Calcula o nível atual a partir do XP total."""
-    if xp <= 0:
-        return 0
-    # level = floor(sqrt(xp) / 10)
-    return int(xp ** 0.5 / 10)
-
 
 def build_progress_bar(current: int, total: int, length: int = 10) -> str:
     """Cria uma barra de progresso visual.
@@ -53,7 +34,7 @@ def build_progress_bar(current: int, total: int, length: int = 10) -> str:
     if total <= 0:
         percentage = 100
     else:
-        percentage = min(int((current / total) * 100), 100)
+        percentage = max(0, min(int((current / total) * 100), 100))
 
     filled = int(length * (percentage / 100))
     empty = length - filled
@@ -129,12 +110,12 @@ class Leveling(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
         """Concede XP por mensagem (com cooldown)."""
-        # Ignora bots, DMs e mensagens de comando (prefixo /)
+        # Ignora bots, DMs e mensagens de comando (prefixo / ou !)
         if message.author.bot:
             return
         if not message.guild:
             return
-        if message.content.startswith("/"):
+        if message.content.startswith(("/", Config.PREFIX)):
             return
 
         guild_id = message.guild.id
@@ -172,7 +153,7 @@ class Leveling(commands.Cog):
                 color=Config.Colors.LEVELING,
             )
             embed.set_thumbnail(url=message.author.display_avatar.url)
-            next_level_xp = xp_for_level(new_level + 1)
+            next_level_xp = xp_for_level(new_level)
             embed.add_field(
                 name="📊 Próximo nível",
                 value=f"`{new_xp:,}` / `{next_level_xp:,}` XP",
@@ -189,6 +170,7 @@ class Leveling(commands.Cog):
 
     @app_commands.command(name="rank", description="📊 Mostra seu rank card ou de outro membro")
     @app_commands.describe(user="Membro para ver o rank (opcional)")
+    @app_commands.guild_only()
     async def rank(
         self,
         interaction: discord.Interaction,
@@ -204,16 +186,16 @@ class Leveling(commands.Cog):
             data = await self.bot.db.get_user_level(guild_id, target.id)
         except Exception as e:
             logger.error("Erro ao buscar rank: %s", e)
-            embed = error_embed("❌ Erro", "Não foi possível buscar os dados de rank.")
+            embed = error_embed("Erro", "Não foi possível buscar os dados de rank.")
             await interaction.followup.send(embed=embed)
             return
 
         if not data:
-            xp = 0
+            xp_in_level = 0
             level = 0
             total_messages = 0
         else:
-            xp = data.get("xp", 0)
+            xp_in_level = data.get("xp", 0)
             level = data.get("level", 0)
             total_messages = data.get("total_messages", 0)
 
@@ -221,13 +203,13 @@ class Leveling(commands.Cog):
         try:
             position = await self.bot.db.get_rank(guild_id, target.id)
         except Exception:
-            position = "?"
+            position = 0
 
-        # Cálculos de progresso
-        current_level_xp = xp_for_level(level)
-        next_level_xp = xp_for_level(level + 1)
-        xp_in_level = xp - current_level_xp
-        xp_needed_in_level = next_level_xp - current_level_xp
+        position_display = f"#{position}" if position else "Sem rank"
+
+        # Cálculos de progresso (DB armazena XP dentro do nível atual)
+        xp_needed_in_level = xp_for_level(level)
+        total_xp = total_xp_for_level(level) + xp_in_level
         progress_bar = build_progress_bar(xp_in_level, xp_needed_in_level)
 
         embed = create_embed(
@@ -237,7 +219,7 @@ class Leveling(commands.Cog):
         )
         embed.set_thumbnail(url=target.display_avatar.url)
 
-        embed.add_field(name="🏆 Ranking", value=f"#{position}", inline=True)
+        embed.add_field(name="🏆 Ranking", value=position_display, inline=True)
         embed.add_field(name="⚡ Nível", value=str(level), inline=True)
         embed.add_field(name="💬 Mensagens", value=f"{total_messages:,}", inline=True)
 
@@ -249,7 +231,7 @@ class Leveling(commands.Cog):
 
         embed.add_field(
             name="🔮 XP Total",
-            value=f"`{xp:,}` XP",
+            value=f"`{total_xp:,}` XP",
             inline=True,
         )
 
@@ -260,6 +242,7 @@ class Leveling(commands.Cog):
     # ──────────────────────────────────────────────
 
     @app_commands.command(name="leaderboard", description="🏆 Top membros do servidor por XP")
+    @app_commands.guild_only()
     async def leaderboard(self, interaction: discord.Interaction) -> None:
         """Mostra o leaderboard com paginação (10 por página)."""
         await interaction.response.defer()
@@ -272,7 +255,7 @@ class Leveling(commands.Cog):
             all_entries = await self.bot.db.get_leaderboard(guild_id, limit=100)
         except Exception as e:
             logger.error("Erro ao buscar leaderboard: %s", e)
-            embed = error_embed("❌ Erro", "Não foi possível carregar o leaderboard.")
+            embed = error_embed("Erro", "Não foi possível carregar o leaderboard.")
             await interaction.followup.send(embed=embed)
             return
 
@@ -301,7 +284,7 @@ class Leveling(commands.Cog):
                 medal = medals.get(global_pos, f"**{global_pos + 1}.**")
                 uid = entry.get("user_id", 0)
                 lvl = entry.get("level", 0)
-                xp_val = entry.get("xp", 0)
+                xp_val = total_xp_for_level(lvl) + entry.get("xp", 0)
 
                 # Tenta resolver o nome do membro
                 member = interaction.guild.get_member(uid)
@@ -319,16 +302,20 @@ class Leveling(commands.Cog):
             embed.set_footer(text=f"Página {page_num + 1}/{total_pages} • {Config.EMBED_FOOTER}")
             pages.append(embed)
 
-        view = LeaderboardView(pages, interaction.user.id) if len(pages) > 1 else None
-        await interaction.followup.send(embed=pages[0], view=view)
+        if len(pages) > 1:
+            view = LeaderboardView(pages, interaction.user.id)
+            await interaction.followup.send(embed=pages[0], view=view)
+        else:
+            await interaction.followup.send(embed=pages[0])
 
     # ──────────────────────────────────────────────
     #  Admin commands
     # ──────────────────────────────────────────────
 
-    @app_commands.command(name="setxp", description="⚙️ [Admin] Define o XP de um membro")
-    @app_commands.describe(user="Membro alvo", xp="Quantidade de XP para definir")
+    @app_commands.command(name="setxp", description="⚙️ [Admin] Define o XP total de um membro")
+    @app_commands.describe(user="Membro alvo", xp="Quantidade de XP total para definir")
     @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
     async def setxp(
         self,
         interaction: discord.Interaction,
@@ -339,28 +326,29 @@ class Leveling(commands.Cog):
         await interaction.response.defer(ephemeral=True)
 
         if xp < 0:
-            embed = error_embed("❌ Valor Inválido", "O XP não pode ser negativo.")
+            embed = error_embed("Valor Inválido", "O XP não pode ser negativo.")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
         try:
-            await self.bot.db.set_xp(interaction.guild_id, user.id, xp)
-            new_level = level_from_xp(xp)
+            remaining_xp, new_level = await self.bot.db.set_xp(interaction.guild_id, user.id, xp)
+            next_xp = xp_for_level(new_level)
             embed = success_embed(
                 "⚙️ XP Definido",
                 f"**{user.display_name}** agora tem:\n"
-                f"• XP: `{xp:,}`\n"
-                f"• Nível: `{new_level}`",
+                f"• XP Total: `{xp:,}`\n"
+                f"• Nível: `{new_level}` (`{remaining_xp:,}` / `{next_xp:,}` XP)",
             )
             await interaction.followup.send(embed=embed, ephemeral=True)
         except Exception as e:
             logger.error("Erro ao definir XP: %s", e)
-            embed = error_embed("❌ Erro", f"Falha ao definir XP.\n```{e}```")
+            embed = error_embed("Erro", f"Falha ao definir XP.\n```{e}```")
             await interaction.followup.send(embed=embed, ephemeral=True)
 
     @app_commands.command(name="resetxp", description="⚙️ [Admin] Reseta o XP de um membro")
     @app_commands.describe(user="Membro para resetar o XP")
     @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
     async def resetxp(
         self,
         interaction: discord.Interaction,
@@ -379,7 +367,7 @@ class Leveling(commands.Cog):
             await interaction.followup.send(embed=embed, ephemeral=True)
         except Exception as e:
             logger.error("Erro ao resetar XP: %s", e)
-            embed = error_embed("❌ Erro", f"Falha ao resetar XP.\n```{e}```")
+            embed = error_embed("Erro", f"Falha ao resetar XP.\n```{e}```")
             await interaction.followup.send(embed=embed, ephemeral=True)
 
 

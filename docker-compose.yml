@@ -1,0 +1,51 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: xw2077-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    networks:
+      - xw2077-net
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Opcional: suba junto com `docker compose --profile lavalink up -d`
+  # Ao usar este serviço, configure no .env:
+  #   LAVALINK_URI=http://lavalink:2333
+  lavalink:
+    image: ghcr.io/lavalink-devs/lavalink:4-alpine
+    container_name: xw2077-lavalink
+    profiles:
+      - lavalink
+    restart: unless-stopped
+    environment:
+      - _JAVA_OPTIONS=-Xmx384m
+      - SERVER_PORT=2333
+      - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
+    volumes:
+      - ./deploy/lavalink-application.yml:/opt/Lavalink/application.yml:ro
+      - lavalink-plugins:/opt/Lavalink/plugins
+    networks:
+      - xw2077-net
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  xw2077-net:
+    driver: bridge
+
+volumes:
+  lavalink-plugins:

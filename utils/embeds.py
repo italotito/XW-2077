@@ -77,7 +77,7 @@ def create_embed(
         embed.set_image(url=image_url)
 
     if author_name:
-        embed.set_author(name=author_name, icon_url=author_icon_url or "")
+        embed.set_author(name=author_name, icon_url=author_icon_url)
 
     return embed
 

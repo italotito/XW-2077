@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -95,23 +96,24 @@ class TicketCategorySelect(discord.ui.Select):
             return
 
         # Verifica tickets abertos do usuário
+        open_tickets: list[dict] = []
         try:
             open_tickets = await bot.db.get_open_tickets(guild.id, user_id=user.id)
-            if open_tickets and len(open_tickets) >= 3:
+            if len(open_tickets) >= 3:
                 embed = error_embed(
-                    "❌ Limite Atingido",
+                    "Limite Atingido",
                     "Você já tem **3 tickets** abertos.\nFeche um antes de abrir outro.",
                 )
                 await interaction.followup.send(embed=embed, ephemeral=True)
                 return
-        except Exception:
-            pass  # Continua mesmo se a checagem falhar
+        except Exception as e:
+            logger.warning("Erro ao checar tickets abertos: %s", e)
 
         # Cria o canal do ticket
         category_channel = guild.get_channel(config.get("category_id", 0))
         if not category_channel or not isinstance(category_channel, discord.CategoryChannel):
             embed = error_embed(
-                "❌ Categoria Inválida",
+                "Categoria Inválida",
                 "A categoria de tickets não foi encontrada. Peça a um admin para reconfigurar.",
             )
             await interaction.followup.send(embed=embed, ephemeral=True)
@@ -146,8 +148,8 @@ class TicketCategorySelect(discord.ui.Select):
             )
 
         # Nome do canal
-        ticket_count = len(open_tickets) + 1 if open_tickets else 1
-        safe_name = user.name.lower().replace(" ", "-")[:20]
+        ticket_count = len(open_tickets) + 1
+        safe_name = re.sub(r"[^a-z0-9-]", "", user.name.lower().replace(" ", "-"))[:20] or "user"
         channel_name = f"ticket-{safe_name}-{ticket_count}"
 
         try:
@@ -160,25 +162,25 @@ class TicketCategorySelect(discord.ui.Select):
             )
         except discord.Forbidden:
             embed = error_embed(
-                "❌ Sem Permissão",
+                "Sem Permissão",
                 "Não tenho permissão para criar canais nesta categoria.",
             )
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
         except Exception as e:
             logger.error("Erro ao criar canal de ticket: %s", e)
-            embed = error_embed("❌ Erro", f"Falha ao criar o canal.\n```{e}```")
+            embed = error_embed("Erro", f"Falha ao criar o canal.\n```{e}```")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        # Registra no banco
+        # Registra no banco (create_ticket retorna int: ID do ticket)
         try:
-            ticket_data = await bot.db.create_ticket(
+            ticket_id = await bot.db.create_ticket(
                 guild.id, user.id, ticket_channel.id, category=category_value
             )
         except Exception as e:
             logger.error("Erro ao registrar ticket no banco: %s", e)
-            ticket_data = {"id": "???"}
+            ticket_id = "???"
 
         # Embed de abertura dentro do ticket
         embed = create_embed(
@@ -186,7 +188,7 @@ class TicketCategorySelect(discord.ui.Select):
             description=(
                 f"Olá {user.mention}! Bem-vindo(a) ao seu ticket.\n\n"
                 f"**Categoria:** {category_label}\n"
-                f"**ID:** `{ticket_data.get('id', '???')}`\n\n"
+                f"**ID:** `{ticket_id}`\n\n"
                 "Descreva seu problema ou solicitação abaixo.\n"
                 "Um membro da equipe irá atendê-lo em breve. ⚡"
             ),
@@ -214,7 +216,7 @@ class TicketCategorySelect(discord.ui.Select):
 
         # Confirmação para o usuário
         embed = success_embed(
-            "✅ Ticket Criado",
+            "Ticket Criado",
             f"Seu ticket foi aberto em {ticket_channel.mention}!",
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
@@ -441,7 +443,10 @@ async def _generate_transcript(channel: discord.TextChannel) -> str:
     return "\n".join(lines)
 
 
-async def _close_ticket_channel(interaction: discord.Interaction) -> None:
+async def _close_ticket_channel(
+    interaction: discord.Interaction,
+    reason: Optional[str] = None,
+) -> None:
     """Fecha o ticket: envia transcript pro log, apaga canal."""
     channel = interaction.channel
     guild = interaction.guild
@@ -469,11 +474,12 @@ async def _close_ticket_channel(interaction: discord.Interaction) -> None:
                 io.BytesIO(transcript_text.encode("utf-8")),
                 filename=f"transcript-{channel.name}.txt",
             )
+            reason_line = f"\n**Motivo:** {reason}" if reason else ""
             embed = create_embed(
                 title="🔒 Ticket Fechado",
                 description=(
                     f"**Canal:** #{channel.name}\n"
-                    f"**Fechado por:** {interaction.user.mention}\n"
+                    f"**Fechado por:** {interaction.user.mention}{reason_line}\n"
                     f"**Data:** {discord.utils.format_dt(datetime.now(timezone.utc), style='F')}"
                 ),
                 color=Config.Colors.WARNING,
@@ -536,6 +542,7 @@ class Tickets(commands.Cog):
     ticket_group = app_commands.Group(
         name="ticket",
         description="🎫 Sistema de tickets de suporte",
+        guild_only=True,
     )
 
     @ticket_group.command(name="setup", description="⚙️ Configura o sistema de tickets")
@@ -544,7 +551,7 @@ class Tickets(commands.Cog):
         log_channel="Canal para logs de tickets (opcional)",
         support_role="Cargo da equipe de suporte (opcional)",
     )
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(manage_guild=True)
     async def ticket_setup(
         self,
         interaction: discord.Interaction,
@@ -558,7 +565,7 @@ class Tickets(commands.Cog):
         try:
             kwargs = {
                 "category_id": categoria.id,
-                "enabled": True,
+                "enabled": 1,
             }
             if log_channel:
                 kwargs["log_channel_id"] = log_channel.id
@@ -642,7 +649,7 @@ class Tickets(commands.Cog):
         if timed_out or not view.confirmed:
             return
 
-        await _close_ticket_channel(interaction)
+        await _close_ticket_channel(interaction, reason=motivo)
 
     @ticket_group.command(name="add", description="👤 Adiciona um membro ao ticket")
     @app_commands.describe(user="Membro para adicionar ao ticket")

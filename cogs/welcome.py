@@ -36,11 +36,12 @@ class Welcome(commands.Cog):
         template: str,
         member: discord.Member,
     ) -> str:
-        """Substitui variáveis de template na mensagem customizada."""
-        return template.format(
-            user=member.mention,
-            server=member.guild.name,
-            count=member.guild.member_count,
+        """Substitui variáveis de template na mensagem customizada de forma segura."""
+        return (
+            template
+            .replace("{user}", member.mention)
+            .replace("{server}", member.guild.name)
+            .replace("{count}", str(member.guild.member_count or 0))
         )
 
     def _build_welcome_embed(self, member: discord.Member, custom_msg: Optional[str] = None) -> discord.Embed:
@@ -190,6 +191,7 @@ class Welcome(commands.Cog):
         name="welcome",
         description="⚙️ Configurações do sistema de boas-vindas",
         default_permissions=discord.Permissions(manage_guild=True),
+        guild_only=True,
     )
 
     @welcome_group.command(name="setup", description="📡 Configura o sistema de boas-vindas")
@@ -212,7 +214,7 @@ class Welcome(commands.Cog):
             kwargs: dict = {
                 "welcome_channel_id": canal.id,
                 "goodbye_channel_id": canal_saida.id if canal_saida else canal.id,
-                "enabled": True,
+                "enabled": 1,
             }
             if cargo_auto:
                 kwargs["auto_role_id"] = cargo_auto.id
@@ -256,8 +258,8 @@ class Welcome(commands.Cog):
                 await interaction.followup.send(embed=embed, ephemeral=True)
                 return
 
-            new_state = not config.get("enabled", False)
-            await self.bot.db.set_welcome_config(interaction.guild_id, enabled=new_state)
+            new_state = not bool(config.get("enabled", 0))
+            await self.bot.db.set_welcome_config(interaction.guild_id, enabled=int(new_state))
 
             status_text = "**ONLINE** 🟢" if new_state else "**OFFLINE** 🔴"
             emoji = "⚡" if new_state else "💤"
@@ -354,8 +356,8 @@ class Welcome(commands.Cog):
                     await channel.send(embed=embed)
 
             # Envia goodbye de teste
-            goodbye_channel_id = config.get("goodbye_channel_id")
-            if goodbye_channel_id and goodbye_channel_id != welcome_channel_id:
+            goodbye_channel_id = config.get("goodbye_channel_id") or welcome_channel_id
+            if goodbye_channel_id:
                 channel = interaction.guild.get_channel(goodbye_channel_id)
                 if channel:
                     custom_msg = config.get("goodbye_message")
