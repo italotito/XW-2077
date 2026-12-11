@@ -33,7 +33,6 @@ services:
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
     volumes:
       - ./deploy/lavalink-application.yml:/opt/Lavalink/application.yml:ro
-      - lavalink-plugins:/opt/Lavalink/plugins
     networks:
       - xw2077-net
     mem_limit: 512m
@@ -46,6 +45,3 @@ services:
 networks:
   xw2077-net:
     driver: bridge
-
-volumes:
-  lavalink-plugins:
