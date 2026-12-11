@@ -733,6 +733,32 @@ class Music(commands.Cog):
         )
 
     @commands.Cog.listener()
+    async def on_wavelink_track_exception(
+        self, payload: wavelink.TrackExceptionEventPayload
+    ) -> None:
+        """Notifica no canal caso o Lavalink não consiga reproduzir a faixa."""
+        player = payload.player
+        track = payload.track
+        logger.error(
+            f"[Music] Falha ao reproduzir '{track.title}': {payload.exception}"
+        )
+        if not player:
+            return
+        channel = getattr(player, "text_channel", None)
+        if channel:
+            try:
+                await channel.send(
+                    embed=error_embed(
+                        "Erro na Reprodução",
+                        f"Não foi possível reproduzir **{track.title}**.\n"
+                        f"O YouTube bloqueou a faixa ou ela está indisponível. "
+                        f"Tente outra música ou busque no SoundCloud (`scsearch:nome`).",
+                    )
+                )
+            except (discord.HTTPException, discord.Forbidden):
+                pass
+
+    @commands.Cog.listener()
     async def on_wavelink_inactive_player(
         self, player: wavelink.Player
     ) -> None:

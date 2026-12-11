@@ -4,8 +4,9 @@ server:
 
 lavalink:
   plugins:
-    # Baixa o plugin oficial do YouTube automaticamente ao iniciar
-    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.0"
+    # Baixa o plugin oficial do YouTube (versão 1.18.2 com correções de streams)
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      repository: "https://maven.lavalink.dev/releases"
       snapshot: false
 
   server:
@@ -29,10 +30,16 @@ plugins:
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
     clients:
-      - MUSIC
+      - TV
+      - TVHTML5_SIMPLY
+      - WEBEMBEDDED
+      - MWEB
       - ANDROID_VR
       - WEB
-      - TVHTML5EMBEDDED
+      - MUSIC
+    oauth:
+      enabled: true
+      refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
 
 logging:
   level:

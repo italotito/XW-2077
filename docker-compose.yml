@@ -31,6 +31,7 @@ services:
       - _JAVA_OPTIONS=-Xmx384m
       - SERVER_PORT=2333
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
+      - YOUTUBE_REFRESH_TOKEN=${YOUTUBE_REFRESH_TOKEN:-}
     volumes:
       - ./deploy/lavalink-application.yml:/opt/Lavalink/application.yml:ro
     networks:
