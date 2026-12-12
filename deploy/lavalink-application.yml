@@ -40,6 +40,10 @@ plugins:
     oauth:
       enabled: true
       refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
+    remoteCipher:
+      url: "http://yt-cipher:8001"
+      password: "${LAVALINK_SERVER_PASSWORD:youshallnotpass}"
+      userAgent: "xw2077-lavalink"
 
 logging:
   level:
